@@ -12,14 +12,20 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
+from scipy.stats import spearmanr
 
 docs = Path(__file__).resolve().parent / 'docs'
 with open(sys.argv[1], encoding='utf-8-sig', newline='') as source:
     rows = list(csv.DictReader(source))
+metadata = {(m['title'], m['year']): m for m in json.loads(docs.with_name('countries.json').read_text())}
+# The festival catalog identifies the combined cut, which the metadata snapshot splits.
+festival_url = 'https://www.kviff.com/en/programme/film/31/8241-gangs-of-wasseypur'
+metadata[('Gangs of Wasseypur', '2012')] = {'countries': ['India']}
 films = []
 for r in rows:
     year = r['Released_Year']
-    films.append(dict(title=r['Series_Title'], year=int(year) if year.isdigit() else None,
+    extra = metadata.get((r['Series_Title'], year), {})
+    films.append(dict(countries=extra.get('countries', []), alias=extra.get('alias', ''), title=r['Series_Title'], year=int(year) if year.isdigit() else None,
                       genres=r['Genre'].split(', '), director=r['Director'],
                       cast=[r[f'Star{i}'] for i in range(1, 5)], runtime=int(r['Runtime'].split()[0]),
                       rating=float(r['IMDB_Rating']), votes=int(r['No_of_Votes']),
@@ -106,6 +112,55 @@ def directors_card():
                 chart('ranking', [name for name, n in ranked], [n for name, n in ranked]),
                 ', '.join(f'{name}: {n}' for name, n in ranked), 'Film counts use the director credit recorded in each row.')
 
+def votes_plot():
+    votes = [f['votes'] for f in films]
+    ratings = [f['rating'] for f in films]
+    fig, ax = plt.subplots(figsize=(5.4, 3.1), layout='constrained')
+    ax.scatter(votes, ratings, s=13, color='#748b80', alpha=.42, linewidth=0, gid='film-points')
+    ax.set_xscale('log')
+    ax.set_xticks([30000,100000,300000,1000000,2000000], ['30k','100k','300k','1m','2m'])
+    ax.set_xlabel('Audience votes · log scale')
+    ax.set_ylabel('IMDb rating / 10')
+    ax.spines[:].set_visible(False)
+    ax.grid(axis='y', alpha=.2)
+    ax.set_axisbelow(True)
+    return svg(fig)
+
+vote_svg = votes_plot()
+def votes_card():
+    votes = [f['votes'] for f in films]
+    ratings = [f['rating'] for f in films]
+    rho = spearmanr(votes, ratings).statistic
+    return card('AUDIENCE SIZE', 'Do more votes go with higher ratings?',
+                f'The relationship is weakly positive across these films (Spearman rank correlation <b>{rho:+.2f}</b>).',
+                vote_svg, f'{len(films)} films. Votes range from {min(votes):,} to {max(votes):,}.',
+                f'Each dot is one film. The smallest vote count is {min(votes):,}, so this sample cannot tell us how a 10-vote rating behaves.')
+
+def country_card():
+    pairs = [('Japan', 'Japan'), ('United States of America', 'United States')]
+    data = [[f['rating'] for f in films if country in f['countries']] for country, _ in pairs]
+    avg = [mean(values) for values in data]
+    fig, ax = plt.subplots(figsize=(5.4, 3.1), layout='constrained')
+    for i, values in enumerate(data):
+        distribution = Counter(values)
+        xs = sorted(distribution)
+        ax.scatter(xs, [i]*len(xs), s=[7+300*distribution[x]/len(values) for x in xs],
+                   color='#639278', alpha=.8, linewidth=0)
+        ax.plot(avg[i], i+.2, marker='v', color='#18372a')
+        ax.text(avg[i], i+.33, f'{avg[i]:.2f}', ha='center')
+    ax.set_yticks([0,1], [f'{name}\n({len(values)} films)' for (_, name),values in zip(pairs,data)])
+    ax.set_ylim(1.6,-.55)
+    ax.set_xlabel('IMDb rating / 10')
+    ax.set_xlim(min(f['rating'] for f in films)-.08, max(f['rating'] for f in films)+.08)
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0)
+    covered = sum(bool(f['countries']) for f in films)
+    return card('PRODUCTION COUNTRIES', 'Japan and the U.S. have similar ratings',
+                f'Among matched films, Japan averages <b>{avg[0]:.2f}</b> and the United States <b>{avg[1]:.2f}</b> out of 10.',
+                svg(fig), f'Japan: {len(data[0])} films, mean {avg[0]:.2f}. United States: {len(data[1])} films, mean {avg[1]:.2f}.',
+                f'Dot size shows the share at each rating. Triangles mark means. Co-productions count in each credited country. '
+                f'Country coverage: {covered}/{len(films)} films. <a href="https://huggingface.co/datasets/HenryWaltson/TMDB-IMDB-Movies-Dataset">TMDB metadata</a> and <a href="{festival_url}">festival catalog</a>.')
+
 def nav(active):
     return '<header><a class="brand" href="index.html"><b aria-hidden="true">▥</b> Frame Index</a><nav aria-label="Main">' + ''.join(
         f'<a href="{url}" ' + ('aria-current="page"' if label == active else '') + f'>{label}</a>'
@@ -118,13 +173,15 @@ metrics = ''.join(stat(*metric) for metric in [(f'{len(films):,}','Films in coll
 body = f'''<section class="hero"><p class="kicker">COLLECTION OVERVIEW</p><h1>Cinema by the numbers<span>.</span></h1><p>A portrait of the IMDb Top 1000, from {min(years)} to {max(years)}.</p></section>
 <div class="metrics">{metrics}</div><div class="grid"><article><p class="kicker">RELEASE HISTORY</p><h2>Films by decade</h2><p>The {decade}s lead with <b>{count} films</b> in the collection.</p><div role="img" aria-label="Film counts by decade: {dict(sorted(decades.items()))}">{chart('decades',sorted(decades),[decades[d] for d in sorted(decades)])}</div><small>Grouped by release year · {len(years):,} valid years</small></article>
 <article><p class="kicker">GENRE MIX</p><h2>Most common genres</h2><p><b>{ranked[0][1]/len(films):.1%}</b> of films carry the {ranked[0][0]} label.</p><div role="img" aria-label="Film counts by genre: {dict(ranked)}">{chart('ranking',[g for g,n in ranked],[n for g,n in ranked])}</div><small>Films can have multiple genre labels.</small></article>
-{runtime_card()}{scores_card()}{directors_card()}
+{votes_card()}{country_card()}{runtime_card()}{scores_card()}{directors_card()}
 <section class="shelf"><div><p class="kicker">AUDIENCE PICKS</p><h2>Highest-rated films</h2></div><ol>'''
 for f in sorted(films, key=lambda f:(-f['rating'],-f['votes']))[:5]:
     body += f'<li><a href="search.html?film={films.index(f)}">{escape(f["title"])}</a><span>{f["year"]}</span><b>{f["rating"]:.1f} / 10</b></li>'
-body += '</ol><small>Ranked by IMDb rating, then vote count.</small></section></div>'
+body += ('</ol><small>Ranked by IMDb rating, then vote count.</small></section></div>'
+         '<section class="explore"><div><h2>Explore a filmography</h2><p>See which films drew the most votes and where they rank in the collection.</p></div>'
+         '<a href="search.html">Search the collection</a></section>')
 (docs/'index.html').write_text(page('Collection overview','Dashboard',body))
 (docs/'films.js').write_text('const films = '+json.dumps(films,ensure_ascii=False)+';')
-search = '''<section class="hero"><p class="kicker">COLLECTION SEARCH</p><h1>Explore the credits<span>.</span></h1><p>Look up a film or find statistics for an actor listed in a film’s four cast credits.</p></section>
-<section class="searchbox"><label for="query">Search by movie title or actor name</label><input type="search" id="query" placeholder="Try Spirited Away or Tom Hanks" autocomplete="off"><div class="filters" aria-label="Search category"><button aria-pressed="true">All</button><button aria-pressed="false">Movies</button><button aria-pressed="false">Actors</button></div></section><p id="status" role="status"></p><section id="details" tabindex="-1"></section><div id="results"></div><button id="more" hidden>Show more results</button><script src="films.js"></script><script src="search.js"></script>'''
-(docs/'search.html').write_text(page('Movie and actor search','Search',search))
+search = '''<section class="hero"><p class="kicker">COLLECTION SEARCH</p><h1>Explore the credits<span>.</span></h1><p>Compare ratings, votes and runtimes for a movie, actor or director.</p></section>
+<section class="searchbox"><label for="query">Search by movie, actor or director</label><input type="search" id="query" placeholder="Type a title or a name" autocomplete="off"><div class="filters" aria-label="Search category"><button aria-pressed="true">All</button><button aria-pressed="false">Movies</button><button aria-pressed="false">Actors</button><button aria-pressed="false">Directors</button></div><div class="examples"><span>Try a profile</span><a href="?film=0">The Shawshank Redemption</a><a href="?director=Christopher+Nolan">Christopher Nolan</a><a href="?actor=Tom+Hanks">Tom Hanks</a></div></section><p id="status" role="status"></p><section id="details" tabindex="-1"></section><div id="results"></div><button id="more" hidden>Show more results</button><template id="vote-template">VOTE_PLOT</template><script src="films.js"></script><script src="search.js"></script>'''
+(docs/'search.html').write_text(page('Movie, actor and director search','Search',search.replace('VOTE_PLOT', vote_svg)))
