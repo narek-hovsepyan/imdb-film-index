@@ -4,8 +4,9 @@ import io
 import json
 import sys
 from collections import Counter
+from html import escape
 from pathlib import Path
-from statistics import mean, median
+from statistics import mean, median, quantiles
 
 import matplotlib
 matplotlib.use('Agg')
@@ -28,7 +29,7 @@ def chart(kind, labels, values):
     fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
     color = ['#989f96'] * len(values)
     color[values.index(max(values))] = '#25734f'
-    if kind == 'genres':
+    if kind == 'ranking':
         bars = ax.barh(labels, values, color=color, height=.62)
         ax.invert_yaxis()
         ax.bar_label(bars, padding=5, fontsize=10)
@@ -41,6 +42,9 @@ def chart(kind, labels, values):
         ax.grid(axis='y', color='#dae1d9')
     ax.spines[:].set_visible(False)
     ax.tick_params(length=0, pad=6, colors='#39463e')
+    return svg(fig)
+
+def svg(fig):
     stream = io.StringIO()
     fig.savefig(stream, format='svg', transparent=True)
     plt.close(fig)
@@ -51,6 +55,57 @@ decades = Counter(y//10*10 for y in years)
 genres = Counter(g for f in films for g in set(f['genres']))
 decade, count = decades.most_common(1)[0]
 ranked = genres.most_common(6)
+def card(section, title, insight, plot, description, note):
+    return (f'<article><p class="kicker">{section}</p><h2>{title}</h2><p>{insight}</p>'
+            f'<div role="img" aria-label="{escape(description, quote=True)}">{plot}</div>'
+            f'<small>{note}</small></article>')
+
+def runtime_card():
+    bands = [(7.6, 7.9), (8.0, 8.4), (8.5, 10.0)]
+    groups = [[f['runtime'] for f in films if low <= f['rating'] <= high] for low, high in bands]
+    labels = ['7.6–7.9', '8.0–8.4', '8.5+']
+    medians = [median(group) for group in groups]
+    fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
+    for i, group in enumerate(groups):
+        low, mid, high = quantiles(group, n=4, method='inclusive')
+        ax.hlines(i, low, high, color='#95b7a2', linewidth=8)
+        ax.scatter(mid, i, s=65, color='#17593e', zorder=3)
+        ax.annotate(f'{mid:g}', (mid, i), xytext=(0, 11), textcoords='offset points', ha='center')
+    ax.set_yticks(range(len(labels)), [f'{label}\n({len(group)} films)' for label, group in zip(labels, groups)])
+    ax.set_ylim(2.6, -.6)
+    ax.set_xlabel('Runtime in minutes')
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, pad=6)
+    summary = ', '.join(f'{label}: {value:g} minutes' for label,value in zip(labels,medians))
+    return card('RUNNING TIME', 'Do higher-rated films run longer?',
+                f'The median rises from <b>{medians[0]:g} minutes</b> in the lowest rating band to <b>{medians[-1]:g} minutes</b> in the highest.',
+                svg(fig), summary, 'IMDb rating bands · Dot shows the median. Line spans the middle 50% of runtimes.')
+
+def scores_card():
+    gaps = [round(f['rating'] * 10) - f['meta'] for f in films if f['meta'] is not None]
+    within = sum(abs(gap) <= 10 for gap in gaps)
+    fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
+    edges = range((min(gaps)//5)*5, (max(gaps)//5+2)*5+1, 5)
+    ax.hist(gaps, bins=edges, color='#5a876b', edgecolor='white')
+    ax.axvline(0, color='#193426', linewidth=1.2, linestyle='--')
+    ax.set_xlabel('IMDb score minus Metascore (points)')
+    ax.set_ylabel('Films')
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, pad=6)
+    insight = f'The two scores are within 10 points for <b>{within} of {len(gaps)} films</b> ({within/len(gaps):.0%}).'
+    return card('AUDIENCES & CRITICS', 'How closely do scores agree?', insight, svg(fig),
+                f'Distribution of score gaps from {min(gaps)} to +{max(gaps)}. Median gap: {median(gaps):g} points.',
+                'IMDb ratings are multiplied by 10. Positive gaps mean audiences scored higher. Only films with both scores are included.')
+
+def directors_card():
+    totals = Counter(f['director'] for f in films)
+    ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:5]
+    first, second = ranked[:2]
+    insight = f'<b>{first[0]}</b> leads with {first[1]} films, just ahead of {second[0]} with {second[1]}.'
+    return card('DIRECTOR CREDITS', 'Who directed the most films?', insight,
+                chart('ranking', [name for name, n in ranked], [n for name, n in ranked]),
+                ', '.join(f'{name}: {n}' for name, n in ranked), 'Film counts use the director credit recorded in each row.')
+
 def nav(active):
     return '<header><a class="brand" href="index.html"><b aria-hidden="true">▥</b> Frame Index</a><nav aria-label="Main">' + ''.join(
         f'<a href="{url}" ' + ('aria-current="page"' if label == active else '') + f'>{label}</a>'
@@ -62,12 +117,12 @@ def stat(value, label):
 metrics = ''.join(stat(*metric) for metric in [(f'{len(films):,}','Films in collection'),(f"{mean(f['rating'] for f in films):.2f}",'Mean IMDb rating / 10'),(f"{median(f['runtime'] for f in films):g} min",'Median runtime')])
 body = f'''<section class="hero"><p class="kicker">COLLECTION OVERVIEW</p><h1>Cinema by the numbers<span>.</span></h1><p>A portrait of the IMDb Top 1000, from {min(years)} to {max(years)}.</p></section>
 <div class="metrics">{metrics}</div><div class="grid"><article><p class="kicker">RELEASE HISTORY</p><h2>Films by decade</h2><p>The {decade}s lead with <b>{count} films</b> in the collection.</p><div role="img" aria-label="Film counts by decade: {dict(sorted(decades.items()))}">{chart('decades',sorted(decades),[decades[d] for d in sorted(decades)])}</div><small>Grouped by release year · {len(years):,} valid years</small></article>
-<article><p class="kicker">GENRE MIX</p><h2>Most common genres</h2><p><b>{ranked[0][1]/len(films):.1%}</b> of films carry the {ranked[0][0]} label.</p><div role="img" aria-label="Film counts by genre: {dict(ranked)}">{chart('genres',[g for g,n in ranked],[n for g,n in ranked])}</div><small>Films can have multiple genre labels.</small></article></div>
+<article><p class="kicker">GENRE MIX</p><h2>Most common genres</h2><p><b>{ranked[0][1]/len(films):.1%}</b> of films carry the {ranked[0][0]} label.</p><div role="img" aria-label="Film counts by genre: {dict(ranked)}">{chart('ranking',[g for g,n in ranked],[n for g,n in ranked])}</div><small>Films can have multiple genre labels.</small></article>
+{runtime_card()}{scores_card()}{directors_card()}
 <section class="shelf"><div><p class="kicker">AUDIENCE PICKS</p><h2>Highest-rated films</h2></div><ol>'''
-from html import escape
 for f in sorted(films, key=lambda f:(-f['rating'],-f['votes']))[:5]:
     body += f'<li><a href="search.html?film={films.index(f)}">{escape(f["title"])}</a><span>{f["year"]}</span><b>{f["rating"]:.1f} / 10</b></li>'
-body += '</ol><small>Ranked by IMDb rating, then vote count.</small></section>'
+body += '</ol><small>Ranked by IMDb rating, then vote count.</small></section></div>'
 (docs/'index.html').write_text(page('Collection overview','Dashboard',body))
 (docs/'films.js').write_text('const films = '+json.dumps(films,ensure_ascii=False)+';')
 search = '''<section class="hero"><p class="kicker">COLLECTION SEARCH</p><h1>Explore the credits<span>.</span></h1><p>Look up a film or find statistics for an actor listed in a film’s four cast credits.</p></section>
