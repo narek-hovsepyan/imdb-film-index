@@ -12,7 +12,13 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator
-from scipy.stats import spearmanr
+import hashlib
+import itertools
+import numpy as np
+from collections import defaultdict
+from matplotlib.colors import LinearSegmentedColormap
+from matplotlib.ticker import FuncFormatter
+from urllib.parse import quote
 
 docs = Path(__file__).resolve().parent / 'docs'
 with open(sys.argv[1], encoding='utf-8-sig', newline='') as source:
@@ -31,157 +37,244 @@ for r in rows:
                       rating=float(r['IMDB_Rating']), votes=int(r['No_of_Votes']),
                       meta=int(r['Meta_score']) if r['Meta_score'] else None, overview=r['Overview']))
 
-def chart(kind, labels, values):
-    fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
-    color = ['#989f96'] * len(values)
-    color[values.index(max(values))] = '#25734f'
-    if kind == 'ranking':
-        bars = ax.barh(labels, values, color=color, height=.62)
-        ax.invert_yaxis()
-        ax.bar_label(bars, padding=5, fontsize=10)
-        ax.set_xlim(0, max(values)*1.13)
-        ax.xaxis.set_visible(False)
-    else:
-        ax.bar(labels, values, color=color, width=.72, zorder=2)
-        ax.set_xticks(labels[::2], [str(x) for x in labels[::2]])
-        ax.yaxis.set_major_locator(MaxNLocator(4, integer=True))
-        ax.grid(axis='y', color='#dae1d9')
-    ax.spines[:].set_visible(False)
-    ax.tick_params(length=0, pad=6, colors='#39463e')
-    return svg(fig)
-
-def svg(fig):
-    stream = io.StringIO()
-    fig.savefig(stream, format='svg', transparent=True)
-    plt.close(fig)
-    return '<svg' + stream.getvalue().split('<svg', 1)[1]
-
-years = [f['year'] for f in films if f['year']]
-decades = Counter(y//10*10 for y in years)
-genres = Counter(g for f in films for g in set(f['genres']))
-decade, count = decades.most_common(1)[0]
-ranked = genres.most_common(6)
-def card(section, title, insight, plot, description, note):
-    return (f'<article><p class="kicker">{section}</p><h2>{title}</h2><p>{insight}</p>'
-            f'<div role="img" aria-label="{escape(description, quote=True)}">{plot}</div>'
-            f'<small>{note}</small></article>')
-
-def runtime_card():
-    bands = [(7.6, 7.9), (8.0, 8.4), (8.5, 10.0)]
-    groups = [[f['runtime'] for f in films if low <= f['rating'] <= high] for low, high in bands]
-    labels = ['7.6–7.9', '8.0–8.4', '8.5+']
-    medians = [median(group) for group in groups]
-    fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
-    for i, group in enumerate(groups):
-        low, mid, high = quantiles(group, n=4, method='inclusive')
-        ax.hlines(i, low, high, color='#95b7a2', linewidth=8)
-        ax.scatter(mid, i, s=65, color='#17593e', zorder=3)
-        ax.annotate(f'{mid:g}', (mid, i), xytext=(0, 11), textcoords='offset points', ha='center')
-    ax.set_yticks(range(len(labels)), [f'{label}\n({len(group)} films)' for label, group in zip(labels, groups)])
-    ax.set_ylim(2.6, -.6)
-    ax.set_xlabel('Runtime in minutes')
-    ax.spines[:].set_visible(False)
-    ax.tick_params(length=0, pad=6)
-    summary = ', '.join(f'{label}: {value:g} minutes' for label,value in zip(labels,medians))
-    return card('RUNNING TIME', 'Do higher-rated films run longer?',
-                f'The median rises from <b>{medians[0]:g} minutes</b> in the lowest rating band to <b>{medians[-1]:g} minutes</b> in the highest.',
-                svg(fig), summary, 'IMDb rating bands · Dot shows the median. Line spans the middle 50% of runtimes.')
-
-def scores_card():
-    gaps = [round(f['rating'] * 10) - f['meta'] for f in films if f['meta'] is not None]
-    within = sum(abs(gap) <= 10 for gap in gaps)
-    fig, ax = plt.subplots(figsize=(5.4, 2.8), layout='constrained')
-    edges = range((min(gaps)//5)*5, (max(gaps)//5+2)*5+1, 5)
-    ax.hist(gaps, bins=edges, color='#5a876b', edgecolor='white')
-    ax.axvline(0, color='#193426', linewidth=1.2, linestyle='--')
-    ax.set_xlabel('IMDb score minus Metascore (points)')
-    ax.set_ylabel('Films')
-    ax.spines[:].set_visible(False)
-    ax.tick_params(length=0, pad=6)
-    insight = f'The two scores are within 10 points for <b>{within} of {len(gaps)} films</b> ({within/len(gaps):.0%}).'
-    return card('AUDIENCES & CRITICS', 'How closely do scores agree?', insight, svg(fig),
-                f'Distribution of score gaps from {min(gaps)} to +{max(gaps)}. Median gap: {median(gaps):g} points.',
-                'IMDb ratings are multiplied by 10. Positive gaps mean audiences scored higher. Only films with both scores are included.')
-
-def directors_card():
-    totals = Counter(f['director'] for f in films)
-    ranked = sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:5]
-    first, second = ranked[:2]
-    insight = f'<b>{first[0]}</b> leads with {first[1]} films, just ahead of {second[0]} with {second[1]}.'
-    return card('DIRECTOR CREDITS', 'Who directed the most films?', insight,
-                chart('ranking', [name for name, n in ranked], [n for name, n in ranked]),
-                ', '.join(f'{name}: {n}' for name, n in ranked), 'Film counts use the director credit recorded in each row.')
-
-def votes_plot():
-    votes = [f['votes'] for f in films]
-    ratings = [f['rating'] for f in films]
-    fig, ax = plt.subplots(figsize=(5.4, 3.1), layout='constrained')
-    ax.scatter(votes, ratings, s=13, color='#748b80', alpha=.42, linewidth=0, gid='film-points')
-    ax.set_xscale('log')
-    ax.set_xticks([30000,100000,300000,1000000,2000000], ['30k','100k','300k','1m','2m'])
-    ax.set_xlabel('Audience votes · log scale')
-    ax.set_ylabel('IMDb rating / 10')
-    ax.spines[:].set_visible(False)
-    ax.grid(axis='y', alpha=.2)
-    ax.set_axisbelow(True)
-    return svg(fig)
-
-vote_svg = votes_plot()
-def votes_card():
-    votes = [f['votes'] for f in films]
-    ratings = [f['rating'] for f in films]
-    rho = spearmanr(votes, ratings).statistic
-    return card('AUDIENCE SIZE', 'Do more votes go with higher ratings?',
-                f'The relationship is weakly positive across these films (Spearman rank correlation <b>{rho:+.2f}</b>).',
-                vote_svg, f'{len(films)} films. Votes range from {min(votes):,} to {max(votes):,}.',
-                f'Each dot is one film. The smallest vote count is {min(votes):,}, so this sample cannot tell us how a 10-vote rating behaves.')
-
-def country_card():
-    pairs = [('Japan', 'Japan'), ('United States of America', 'United States')]
-    data = [[f['rating'] for f in films if country in f['countries']] for country, _ in pairs]
-    avg = [mean(values) for values in data]
-    fig, ax = plt.subplots(figsize=(5.4, 3.1), layout='constrained')
-    for i, values in enumerate(data):
-        distribution = Counter(values)
-        xs = sorted(distribution)
-        ax.scatter(xs, [i]*len(xs), s=[7+300*distribution[x]/len(values) for x in xs],
-                   color='#639278', alpha=.8, linewidth=0)
-        ax.plot(avg[i], i+.2, marker='v', color='#18372a')
-        ax.text(avg[i], i+.33, f'{avg[i]:.2f}', ha='center')
-    ax.set_yticks([0,1], [f'{name}\n({len(values)} films)' for (_, name),values in zip(pairs,data)])
-    ax.set_ylim(1.6,-.55)
-    ax.set_xlabel('IMDb rating / 10')
-    ax.set_xlim(min(f['rating'] for f in films)-.08, max(f['rating'] for f in films)+.08)
+# Charts are static assets, so profiles work on GitHub Pages and offline.
+assets = docs / 'charts'
+assets.mkdir(exist_ok=True)
+ink, muted, line = '#f5f3ea', '#b0b3c9', '#343751'
+orange, violet, mint = '#ff9258', '#b6a3ff', '#72e2c7'
+plt.rcParams.update({'font.size': 10, 'text.color': ink, 'axes.labelcolor': muted,
+                     'xtick.color': muted, 'ytick.color': muted, 'svg.fonttype':'none',
+                     'axes.edgecolor': line, 'font.family':'DejaVu Sans', 'svg.hashsalt':'frame-index'})
+def axes(size=(5.4, 2.9)):
+    fig, ax = plt.subplots(figsize=size, layout='constrained')
     ax.spines[:].set_visible(False)
     ax.tick_params(length=0)
-    covered = sum(bool(f['countries']) for f in films)
-    return card('PRODUCTION COUNTRIES', 'Japan and the U.S. have similar ratings',
-                f'Among matched films, Japan averages <b>{avg[0]:.2f}</b> and the United States <b>{avg[1]:.2f}</b> out of 10.',
-                svg(fig), f'Japan: {len(data[0])} films, mean {avg[0]:.2f}. United States: {len(data[1])} films, mean {avg[1]:.2f}.',
-                f'Dot size shows the share at each rating. Triangles mark means. Co-productions count in each credited country. '
-                f'Country coverage: {covered}/{len(films)} films. <a href="https://huggingface.co/datasets/HenryWaltson/TMDB-IMDB-Movies-Dataset">TMDB metadata</a> and <a href="{festival_url}">festival catalog</a>.')
+    ax.set_axisbelow(True)
+    return fig, ax
 
-def nav(active):
-    return '<header><a class="brand" href="index.html"><b aria-hidden="true">▥</b> Frame Index</a><nav aria-label="Main">' + ''.join(
-        f'<a href="{url}" ' + ('aria-current="page"' if label == active else '') + f'>{label}</a>'
-        for url,label in [('index.html','Dashboard'),('search.html','Search')]) + '</nav></header>'
-def page(title, active, body):
-    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · Frame Index</title><link rel="stylesheet" href="style.css"></head><body>{nav(active)}<main>{body}</main><footer>Frame Index <span>Source · IMDb Top 1000 CSV snapshot</span></footer></body></html>'''
-def stat(value, label):
-    return f'<div><strong>{value}</strong><span>{label}</span></div>'
-metrics = ''.join(stat(*metric) for metric in [(f'{len(films):,}','Films in collection'),(f"{mean(f['rating'] for f in films):.2f}",'Mean IMDb rating / 10'),(f"{median(f['runtime'] for f in films):g} min",'Median runtime')])
-body = f'''<section class="hero"><p class="kicker">COLLECTION OVERVIEW</p><h1>Cinema by the numbers<span>.</span></h1><p>A portrait of the IMDb Top 1000, from {min(years)} to {max(years)}.</p></section>
-<div class="metrics">{metrics}</div><div class="grid"><article><p class="kicker">RELEASE HISTORY</p><h2>Films by decade</h2><p>The {decade}s lead with <b>{count} films</b> in the collection.</p><div role="img" aria-label="Film counts by decade: {dict(sorted(decades.items()))}">{chart('decades',sorted(decades),[decades[d] for d in sorted(decades)])}</div><small>Grouped by release year · {len(years):,} valid years</small></article>
-<article><p class="kicker">GENRE MIX</p><h2>Most common genres</h2><p><b>{ranked[0][1]/len(films):.1%}</b> of films carry the {ranked[0][0]} label.</p><div role="img" aria-label="Film counts by genre: {dict(ranked)}">{chart('ranking',[g for g,n in ranked],[n for g,n in ranked])}</div><small>Films can have multiple genre labels.</small></article>
-{votes_card()}{country_card()}{runtime_card()}{scores_card()}{directors_card()}
-<section class="shelf"><div><p class="kicker">AUDIENCE PICKS</p><h2>Highest-rated films</h2></div><ol>'''
-for f in sorted(films, key=lambda f:(-f['rating'],-f['votes']))[:5]:
-    body += f'<li><a href="search.html?film={films.index(f)}">{escape(f["title"])}</a><span>{f["year"]}</span><b>{f["rating"]:.1f} / 10</b></li>'
-body += ('</ol><small>Ranked by IMDb rating, then vote count.</small></section></div>'
-         '<section class="explore"><div><h2>Explore a filmography</h2><p>See which films drew the most votes and where they rank in the collection.</p></div>'
-         '<a href="search.html">Search the collection</a></section>')
-(docs/'index.html').write_text(page('Collection overview','Dashboard',body))
+def save(fig, name):
+    path = assets / (name + '.svg')
+    fig.savefig(path, transparent=True, metadata={'Date': None})
+    plt.close(fig)
+    return 'charts/' + path.name
+
+def figure(src, alt):
+    return f'<img class="plot" src="{escape(src)}" alt="{escape(alt,quote=True)}">'
+
+def plot_card(title, intro, src, alt, note=''):
+    return f'<article class="card"><h3>{title}</h3><p>{intro}</p>{figure(src,alt)}<small>{note}</small></article>'
+
+ratings = np.array([f['rating'] for f in films])
+votes = np.array([f['votes'] for f in films])
+valid = [f for f in films if f['year']]
+years = sorted({f['year'] for f in valid})
+eras = sorted({y//10*10 for y in years})
+n = len(films)
+colors = ['#7169aa', violet, mint, orange]
+edges = [7.6,8,8.5,9,10.1]
+bands = ['7.6–7.9','8.0–8.4','8.5–8.9','9.0+']
+def make_hero():
+    fig = plt.figure(figsize=(5.2,3.9))
+    ax = fig.add_axes([0,0,1,1], aspect='equal')
+    # Draw one tile per film in a tilted, undulating filmstrip.
+    idx = np.arange(n)
+    col = idx//20
+    row = idx%20
+    x = col + row*.52
+    y = row*.61 + 3.7*np.sin(col/7.8) + col*.10
+    group = np.digitize(np.sort(ratings),edges[1:-1])
+    ax.scatter(x,y,c=[colors[i] for i in group],marker='s',s=15,linewidth=0)
+    ax.set(xlim=(-2,61),ylim=(-1,23))
+    ax.axis('off')
+    return save(fig,'rating-strip')
+hero_plot = make_hero()
+def make_heatmap():
+    tags = [g for g,_ in Counter(g for f in films for g in f['genres']).most_common(7)]
+    decades = [e for e in eras if e<2020]
+    values = np.array([[sum(g in f['genres'] for f in valid if f['year']//10*10==e) /
+                        sum(f['year']//10*10==e for f in valid) for e in decades] for g in tags])
+    fig,ax = axes((8.6,3.1))
+    cmap = LinearSegmentedColormap.from_list('ink-lilac',['#22253b','#625793','#b7a8f3','#efdefe'])
+    ax.imshow(values,aspect='auto',cmap=cmap,vmin=0,vmax=1)
+    ax.set_yticks(range(len(tags)),tags)
+    ax.set_xticks(range(len(decades)),[str(e)[2:]+'s' for e in decades])
+    for (i,j),value in np.ndenumerate(values):
+        ax.text(j,i,f'{value:.0%}',ha='center',va='center',fontsize=8,color='#191b2d' if value>.54 else ink)
+    return save(fig,'genre-eras')
+def concentration():
+    ranked = np.sort(votes)[::-1]
+    cumulative = np.r_[0,ranked.cumsum()/ranked.sum()*100]
+    pct = np.linspace(0,100,len(cumulative))
+    fig,ax=axes()
+    ax.fill_between(pct,pct,cumulative,color='#5b4461',alpha=.8)
+    ax.plot(pct,cumulative,color=orange,lw=3)
+    ax.plot([0,100],[0,100],color=muted,ls=':',lw=1)
+    at = round(n*.1)
+    ax.scatter([10],[cumulative[at]],color=mint,zorder=4)
+    ax.annotate(f'{cumulative[at]:.1f}% of votes',(10,cumulative[at]),xytext=(10,5),textcoords='offset points',color=mint)
+    ax.set(xlabel='Share of films, most voted first (%)',ylabel='Share of votes (%)',xlim=(0,100),ylim=(0,100))
+    return save(fig,'vote-share'), cumulative[at]
+def gap_plot():
+    rated = [f for f in films if f['meta'] is not None]
+    groups = sorted(rated,key=lambda f:round(f['rating']*10)-f['meta'])
+    examples = groups[:3]+groups[-3:][::-1]
+    gaps = [round(f['rating']*10)-f['meta'] for f in examples]
+    fig,ax = axes((5.6,3.25))
+    ax.barh(range(6),gaps,color=[mint if g<0 else orange for g in gaps],height=.52)
+    ax.set_yticks(range(6),[f['alias'] or f['title'] for f in examples],fontsize=9)
+    ax.axvline(0,lw=1,color=muted)
+    for i,g in enumerate(gaps):
+        ax.text(g + (1 if g>0 else -1),i,f'{g:+}',ha='left' if g>0 else 'right',va='center',fontsize=9)
+    ax.set(xlim=(min(gaps)-12,max(gaps)+13),xlabel='IMDb × 10 minus Metascore')
+    ax.invert_yaxis()
+    return save(fig,'rating-splits'),len(rated)
+def era_charts(key, group):
+    counts = Counter(g for f in group for g in itertools.combinations(sorted(set(f['genres'])),2))
+    pairs = counts.most_common(5)
+    fig,ax = axes((5.4,2.9))
+    vals = [v for g,v in pairs]
+    bars = ax.barh(range(len(pairs)),vals,color=violet,height=.49)
+    ax.bar_label(bars,padding=5,color=ink)
+    ax.set_yticks(range(len(pairs)),[' + '.join(tag) for tag,v in pairs],fontsize=9)
+    ax.invert_yaxis()
+    ax.set_xlim(0,max(vals,default=1)*1.22)
+    ax.xaxis.set_visible(False)
+    pair_plot = save(fig,'pairs-'+key)
+    fig,ax = axes((5.4,2.9))
+    nums = [f['runtime'] for f in group]
+    bins = np.arange(40,341,15)
+    ax.hist(nums,bins=bins,color=mint,rwidth=.82)
+    middle = median(nums)
+    ax.axvline(middle,color=orange,ls='--',lw=2)
+    ax.set(xlabel='Runtime (minutes)',ylabel='Films')
+    ax.yaxis.set_major_locator(MaxNLocator(4,integer=True))
+    return dict(count=len(group),pair=pair_plot,runtime=save(fig,'length-'+key),median=middle,
+                leading=' + '.join(pairs[0][0]) if pairs else '',pairCount=pairs[0][1] if pairs else 0)
+era_data = {'all':era_charts('all',films)}
+for era in eras:
+    era_data[str(era)] = era_charts(str(era),[f for f in valid if f['year']//10*10==era])
+
+# Use identical axes for all peer groups. Client markers use these same limits.
+metrics = [('rating','IMDb rating',(7.5,9.5),violet),('runtime','Runtime (min)',(0,340),mint),('votes','Votes (log₁₀)',(4.3,6.5),orange)]
+cohorts = {'all':list(range(n))}
+for i,f in enumerate(films):
+    cohorts.setdefault('g:'+f['genres'][0],[]).append(i)
+    if f['year']:
+        cohorts.setdefault('d:'+str(f['year']//10*10),[]).append(i)
+cohort_meta = {}
+for k,ids in cohorts.items():
+    fig,axs=plt.subplots(3,1,figsize=(5.8,3.1))
+    fig.subplots_adjust(left=.06,right=.96,top=.97,bottom=.12,hspace=.95)
+    for ax,(metric,label,limits,color) in zip(axs,metrics):
+        a = np.array([films[i][metric] for i in ids])
+        if metric=='votes': a=np.log10(a)
+        ax.hist(a,bins=np.linspace(*limits,24),color=color,alpha=.85)
+        ax.set_xlim(*limits)
+        ax.set_yticks([])
+        ax.spines[:].set_visible(False)
+        ax.tick_params(length=0,labelsize=8,pad=1)
+        if metric=='votes': ax.set_xticks([4.5,5,5.5,6,6.3],['32k','100k','316k','1m','2m'])
+        ax.set_title(label.replace(' (log₁₀)',' · log scale'),loc='left',fontsize=9,pad=1)
+    cohort_meta[k]=save(fig,'peers-'+str(len(cohort_meta)))
+credit_ids = defaultdict(list)
+for i,f in enumerate(films):
+    for role,name in [('director',f['director']),*(('actor',a) for a in set(f['cast']))]:
+        credit_ids[(role,name)].append(i)
+def career_plot(ids, slug):
+    dated=[i for i in ids if films[i]['year']]
+    fig,ax=axes((5.5,2.8))
+    xy=sorted((films[i]['year'], films[i]['rating'],i) for i in dated)
+    if xy:
+        x,y,film_ids=zip(*xy)
+        ax.vlines(x,7.5,y,color='#565079',lw=1.8)
+        ax.scatter(x,y,s=[25+100*np.sqrt(films[i]['votes']/max(votes)) for i in film_ids],color=violet,edgecolor='#252639',zorder=3)
+        ax.set_xlim(min(x)-1.5,max(x)+1.5)
+        ax.xaxis.set_major_locator(MaxNLocator(5,integer=True))
+    ax.axhline(np.median(ratings),color=mint,ls='--',lw=1)
+    ax.set(ylim=(7.45,9.5),ylabel='IMDb rating',xlabel='Release year')
+    ax.grid(axis='y',color=line,lw=.5)
+    return save(fig,slug)
+person_plots = {}
+for ids in sorted({tuple(ids) for ids in credit_ids.values() if len(ids)>1}):
+    key=','.join(map(str,ids))
+    person_plots[key] = career_plot(ids,'career-'+hashlib.sha1(key.encode()).hexdigest()[:12])
+def release_plot():
+    period = np.arange(min(years),max(years)+1)
+    counts = Counter(f['year'] for f in valid)
+    totals = np.array([counts[y] for y in period])
+    fig,ax = axes((5.5,2.9))
+    ax.bar(period,totals,color='#76689f',width=.85)
+    ax.plot(period[2:-2],np.convolve(totals,np.ones(5)/5,mode='valid'),color=orange,lw=2.1)
+    ax.set(xlabel='Release year',ylabel='Listed films')
+    ax.grid(axis='y',color=line,lw=.5)
+    return save(fig,'release-pulse'), counts.most_common(1)[0]
+
+def runtime_ranges():
+    tags = ['Animation','Comedy','Drama','Action','War']
+    fig,ax = axes()
+    for i,tag in enumerate(tags):
+        values=[f['runtime'] for f in films if tag in f['genres']]
+        lo,mid,hi=np.percentile(values,[25,50,75])
+        ax.hlines(i,lo,hi,color=violet,lw=7)
+        ax.scatter(mid,i,color=mint,s=54,zorder=3)
+        ax.annotate(f'{mid:g}',(hi,i),xytext=(6,0),textcoords='offset points',va='center',fontsize=9)
+    ax.set_yticks(range(len(tags)),tags)
+    ax.invert_yaxis()
+    ax.set(xlabel='Runtime (minutes)',xlim=(75,170))
+    return save(fig,'genre-runtimes')
+
+def navigation(active):
+    def link(label, url):
+        current = ' aria-current="page"' if active==label else ''
+        return f'<a href="{url}"{current}>{label}</a>'
+    return ('<header><a class="brand" href="index.html"><i aria-hidden="true">✳</i> Frame Index</a>'
+            '<nav aria-label="Primary">'+link('Overview','index.html')+link('Search','search.html')+'</nav></header>')
+def page(title,active,body):
+    return f'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#11131d"><title>{title} · Frame Index</title><link rel="stylesheet" href="style.css?v=atlas"></head><body>{navigation(active)}<main>{body}</main><footer>Frame Index <span>IMDb Top 1000 · <a href="https://huggingface.co/datasets/HenryWaltson/TMDB-IMDB-Movies-Dataset">Country metadata</a> · <a href="{festival_url}">Festival record</a></span></footer></body></html>'''
+def stat(val,label):
+    return f'<div><strong>{val}</strong><span>{label}</span></div>'
+def section(label,title):
+    return f'<div class="section-head"><p class="eyebrow">{label}</p><h2>{title}</h2></div>'
+legend=''.join(f'<span><i style="background:{c}"></i>{label}</span>' for c,label in zip(colors,bands))
+hero = f'''<section class="hero"><div><p class="eyebrow">IMDb Top 1000 · {min(years)}—{max(years)}</p><h1>Cinema in<br><em>1,000 frames.</em></h1><p>A century of films, seen through the ratings, the people and the audiences behind them.</p><a class="cta" href="search.html">Explore a film or person</a></div><figure class="strip">{figure(hero_plot,'One square per film, sorted left to right by IMDb rating.')}<figcaption>One square per film · IMDb rating</figcaption><div class="legend">{legend}</div></figure></section>'''
+body=hero+'<div class="metrics">'+''.join(stat(a,b) for a,b in [(f'{n:,}','Films'),(len({f["director"] for f in films}),'Listed directors'),(f'{votes.sum()/1e6:.1f}M','Audience votes'),(sum(ratings>=8.5),'Films rated 8.5+')])+'</div>'
+body+=section('Across the decades','The changing genre mix')
+body+='<article class="card wide"><p>Each cell shows the share of a decade’s films with that genre. Read across a row to follow its changing presence.</p>'+figure(make_heatmap(),'Heatmap showing genre shares in the 1920s through the 2010s. Percentages are printed in each cell.')+'<small>Seven most frequent genres. Films can carry several labels. Full decades with known release years are shown.</small></article>'
+options=''.join(f'<option value="{key}">{key+"s" if key!="all" else "All decades"}</option>' for key in era_data)
+body+=f'''<section class="era"><div class="toolbar">{section('Decade explorer','Choose an era')}<label>Release period <select id="era">{options}</select></label></div><div class="grid"><article class="card"><h3>Genres on the same bill</h3><p id="pair-note"></p><img id="pair-plot" class="plot" alt="Most frequent pairs of genre labels, with counts."></article><article class="card"><h3>How long is a feature?</h3><p id="runtime-note"></p><img id="runtime-plot" class="plot" alt="Distribution of film runtimes, with the median marked."></article></div></section>'''
+body+=section('Audience and critics','Who gets the attention?')
+curve,top_share=concentration()
+gap,score_count=gap_plot()
+body+='<div class="grid">'+plot_card('A small group draws a big crowd',f'The 100 most-voted films account for <b>{top_share:.1f}%</b> of all votes.',curve,'Cumulative vote share ordered from the most to least voted film.','Dotted diagonal shows how votes would accumulate if every film had the same count.')+plot_card('Where scores split','Three of the largest gaps in either direction, on a common 100-point scale.',gap,'Diverging bars for the largest positive and negative gaps between IMDb ratings times ten and Metascore.',f'{score_count} films with both scores. Orange favors the audience score. Mint favors the critic score.')+'</div>'
+pairs=Counter((f['director'],a) for f in films for a in set(f['cast']) if a!=f['director'])
+release,(peak_year,peak_count)=release_plot()
+body+=section('Time on screen','Release patterns and running times')+'<div class="grid">'+plot_card('A century of releases',f'{peak_year} contributes {peak_count} films, a high point in the collection.',release,'Film counts by year with a centered five-year moving average.',f'Bars count releases. The orange line is a five-year moving average. {len(valid)} films have a usable year.')+plot_card('How runtime varies by genre','Compare the typical length and spread across five genres.',runtime_ranges(),'Middle 50% of runtimes and medians for Animation, Comedy, Drama, Action and War.','Each line spans the middle 50%. The dot and label show the median in minutes. Genre groups can overlap.')+'</div>'
+body+=section('Recurring credits','Creative partnerships')+'<div class="partners">'
+for (director,actor),count in sorted(pairs.items(), key=lambda x:(-x[1],x[0]))[:4]:
+    body+=f'<article><b>{count}</b><small>shared films</small><a href="search.html?director={quote(director)}">{escape(director)}</a><span>with <a href="search.html?actor={quote(actor)}">{escape(actor)}</a></span></article>'
+body+='</div><p class="fine">Pairs use the CSV’s director and four listed cast credits.</p>'
+body+='''<script src="analysis.js?v=atlas"></script><script>
+const era=document.getElementById('era');
+function showEra(){
+ const d=analysis.eras[era.value];
+ document.getElementById('pair-note').textContent=d.leading+' appears on '+d.pairCount+' of '+d.count.toLocaleString()+' films.';
+ document.getElementById('runtime-note').textContent='Median runtime: '+d.median+' minutes across '+d.count.toLocaleString()+' films.';
+ document.getElementById('pair-plot').src=d.pair;
+ document.getElementById('runtime-plot').src=d.runtime;
+}
+era.onchange=showEra;showEra();</script>'''
+(docs/'index.html').write_text(page('Cinema in 1,000 frames','Overview',body))
+search='''<section class="search-head"><p class="eyebrow">Film and credit explorer</p><h1>In <em>focus.</em></h1><p>Find a title, trace a filmography or see how a film compares with its peers.</p></section>
+<section class="searchbox"><label for="query">Search the collection</label><input id="query" type="search" placeholder="Enter a movie, actor or director" autocomplete="off"><div class="filters"><button aria-pressed="true">All</button><button aria-pressed="false">Movies</button><button aria-pressed="false">Actors</button><button aria-pressed="false">Directors</button></div></section>
+<p id="status" role="status"></p><div id="results"></div><button id="more" hidden>Show more</button>
+<section id="discover"><div class="section-head"><p class="eyebrow">Open a dashboard</p><h2>Featured profiles</h2></div><div class="featured">
+<a href="?film=0"><small>Movie</small><strong>The Shawshank Redemption</strong><span>Explore its peer group</span></a><a href="?director=Hayao+Miyazaki"><small>Director</small><strong>Hayao Miyazaki</strong><span>Trace the filmography</span></a><a href="?actor=Cate+Blanchett"><small>Actor</small><strong>Cate Blanchett</strong><span>Compare screen credits</span></a></div></section>
+<section id="details" tabindex="-1"></section><script src="films.js?v=atlas"></script><script src="analysis.js?v=atlas"></script><script src="search.js?v=atlas"></script>'''
+for profile,src,alt in [
+    ('Explore its peer group',cohort_meta['all'],'Collection rating, runtime and vote distributions'),
+    ('Trace the filmography',person_plots[','.join(map(str,credit_ids['director','Hayao Miyazaki']))],'Hayao Miyazaki’s ratings by release year'),
+    ('Compare screen credits',person_plots[','.join(map(str,credit_ids['actor','Cate Blanchett']))],'Cate Blanchett’s ratings by release year')]:
+    search=search.replace(f'<span>{profile}</span>',figure(src,alt)+f'<span>{profile}</span>')
+(docs/'search.html').write_text(page('In focus','Search',search))
 (docs/'films.js').write_text('const films = '+json.dumps(films,ensure_ascii=False)+';')
-search = '''<section class="hero"><p class="kicker">COLLECTION SEARCH</p><h1>Explore the credits<span>.</span></h1><p>Compare ratings, votes and runtimes for a movie, actor or director.</p></section>
-<section class="searchbox"><label for="query">Search by movie, actor or director</label><input type="search" id="query" placeholder="Type a title or a name" autocomplete="off"><div class="filters" aria-label="Search category"><button aria-pressed="true">All</button><button aria-pressed="false">Movies</button><button aria-pressed="false">Actors</button><button aria-pressed="false">Directors</button></div><div class="examples"><span>Try a profile</span><a href="?film=0">The Shawshank Redemption</a><a href="?director=Christopher+Nolan">Christopher Nolan</a><a href="?actor=Tom+Hanks">Tom Hanks</a></div></section><p id="status" role="status"></p><section id="details" tabindex="-1"></section><div id="results"></div><button id="more" hidden>Show more results</button><template id="vote-template">VOTE_PLOT</template><script src="films.js"></script><script src="search.js"></script>'''
-(docs/'search.html').write_text(page('Movie, actor and director search','Search',search.replace('VOTE_PLOT', vote_svg)))
+(docs/'analysis.js').write_text('const analysis = '+json.dumps({'eras':era_data,'cohorts':cohort_meta,'careers':person_plots})+';')

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"
+  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg xmlns:xlink="http://www.w3.org/1999/xlink" width="388.8pt" height="208.8pt" viewBox="0 0 388.8 208.8" xmlns="http://www.w3.org/2000/svg" version="1.1">
+ <metadata>
+  <rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+   <cc:Work>
+    <dc:type rdf:resource="http://purl.org/dc/dcmitype/StillImage"/>
+    <dc:format>image/svg+xml</dc:format>
+    <dc:creator>
+     <cc:Agent>
+      <dc:title>Matplotlib v3.10.6, https://matplotlib.org/</dc:title>
+     </cc:Agent>
+    </dc:creator>
+   </cc:Work>
+  </rdf:RDF>
+ </metadata>
+ <defs>
+  <style type="text/css">*{stroke-linejoin: round; stroke-linecap: butt}</style>
+ </defs>
+ <g id="figure_1">
+  <g id="patch_1">
+   <path d="M 0 208.8 
+L 388.8 208.8 
+L 388.8 0 
+L 0 0 
+L 0 208.8 
+z
+" style="fill: none"/>
+  </g>
+  <g id="axes_1">
+   <g id="patch_2">
+    <path d="M 112.192584 205.79976 
+L 385.79976 205.79976 
+L 385.79976 3.00024 
+L 112.192584 3.00024 
+L 112.192584 205.79976 
+z
+" style="fill: none"/>
+   </g>
+   <g id="matplotlib.axis_1">
+    <g id="ytick_1">
+     <g id="line2d_1"/>
+     <g id="text_1">
+      <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #b0b3c9" x="108.692584" y="25.697604" transform="rotate(-0 108.692584 25.697604)">Drama + History</text>
+     </g>
+    </g>
+    <g id="ytick_2">
+     <g id="line2d_2"/>
+     <g id="text_2">
+      <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #b0b3c9" x="108.692584" y="66.758451" transform="rotate(-0 108.692584 66.758451)">Comedy + Drama</text>
+     </g>
+    </g>
+    <g id="ytick_3">
+     <g id="line2d_3"/>
+     <g id="text_3">
+      <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #b0b3c9" x="108.692584" y="107.819297" transform="rotate(-0 108.692584 107.819297)">Biography + Drama</text>
+     </g>
+    </g>
+    <g id="ytick_4">
+     <g id="line2d_4"/>
+     <g id="text_4">
+      <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #b0b3c9" x="108.692584" y="148.880143" transform="rotate(-0 108.692584 148.880143)">Biography + History</text>
+     </g>
+    </g>
+    <g id="ytick_5">
+     <g id="line2d_5"/>
+     <g id="text_5">
+      <text style="font-size: 9px; font-family: 'DejaVu Sans'; text-anchor: end; fill: #b0b3c9" x="108.692584" y="189.94099" transform="rotate(-0 108.692584 189.94099)">Adventure + Animation</text>
+     </g>
+    </g>
+   </g>
+   <g id="patch_3">
+    <path d="M 112.192584 12.2184 
+L 336.460761 12.2184 
+L 336.460761 32.338215 
+L 112.192584 32.338215 
+z
+" clip-path="url(#pcaef2fa729)" style="fill: #b6a3ff"/>
+   </g>
+   <g id="patch_4">
+    <path d="M 112.192584 53.279246 
+L 336.460761 53.279246 
+L 336.460761 73.399061 
+L 112.192584 73.399061 
+z
+" clip-path="url(#pcaef2fa729)" style="fill: #b6a3ff"/>
+   </g>
+   <g id="patch_5">
+    <path d="M 112.192584 94.340093 
+L 224.326672 94.340093 
+L 224.326672 114.459907 
+L 112.192584 114.459907 
+z
+" clip-path="url(#pcaef2fa729)" style="fill: #b6a3ff"/>
+   </g>
+   <g id="patch_6">
+    <path d="M 112.192584 135.400939 
+L 224.326672 135.400939 
+L 224.326672 155.520754 
+L 112.192584 155.520754 
+z
+" clip-path="url(#pcaef2fa729)" style="fill: #b6a3ff"/>
+   </g>
+   <g id="patch_7">
+    <path d="M 112.192584 176.461785 
+L 224.326672 176.461785 
+L 224.326672 196.5816 
+L 112.192584 196.5816 
+z
+" clip-path="url(#pcaef2fa729)" style="fill: #b6a3ff"/>
+   </g>
+   <g id="text_6">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #f5f3ea" x="341.460761" y="25.037682" transform="rotate(-0 341.460761 25.037682)">2</text>
+   </g>
+   <g id="text_7">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #f5f3ea" x="341.460761" y="66.098529" transform="rotate(-0 341.460761 66.098529)">2</text>
+   </g>
+   <g id="text_8">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #f5f3ea" x="229.326672" y="107.159375" transform="rotate(-0 229.326672 107.159375)">1</text>
+   </g>
+   <g id="text_9">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #f5f3ea" x="229.326672" y="148.220221" transform="rotate(-0 229.326672 148.220221)">1</text>
+   </g>
+   <g id="text_10">
+    <text style="font-size: 10px; font-family: 'DejaVu Sans'; text-anchor: start; fill: #f5f3ea" x="229.326672" y="189.281068" transform="rotate(-0 229.326672 189.281068)">1</text>
+   </g>
+  </g>
+ </g>
+ <defs>
+  <clipPath id="pcaef2fa729">
+   <rect x="112.192584" y="3.00024" width="273.607176" height="202.79952"/>
+  </clipPath>
+ </defs>
+</svg>

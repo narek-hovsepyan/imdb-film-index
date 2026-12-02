@@ -40,6 +40,7 @@ function select(entry) {
   else params.set(entry.group === 'Actors' ? 'actor' : 'director', entry.name);
   history.pushState(null, '', '?' + params);
   detail(true);
+  render();
 }
 function filmRow(id) {
   const f = films[id];
@@ -55,48 +56,11 @@ function metrics(items) {
   }
   return box;
 }
-function votePlot(ids) {
-  const figure = node('figure', undefined, 'context-chart');
-  figure.append(node('h3', 'Audience votes and IMDb rating'));
-  const plot = byId('vote-template').content.cloneNode(true);
-  const marks = plot.querySelector('#film-points');
-  const points = marks.querySelectorAll('use');
-  for (const id of ids) {
-    const mark = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-    mark.setAttribute('cx', points[id].getAttribute('x'));
-    mark.setAttribute('cy', points[id].getAttribute('y'));
-    mark.setAttribute('r', '3.4');
-    mark.style.cssText = 'fill:#a23c17; stroke:#fff; stroke-width:0.6; opacity:1';
-    mark.append(document.createElementNS('http://www.w3.org/2000/svg', 'title'));
-    mark.firstChild.textContent = films[id].title + ' · ' + films[id].rating + '/10 · ' + format(films[id].votes) + ' votes';
-    points[id].parentNode.append(mark);
-  }
-  const svg = plot.querySelector('svg');
-  svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', ids.length + ' selected films highlighted against the full collection by vote count and rating.');
-  figure.append(plot, node('figcaption', 'Orange marks the selection. Gray shows all 1,000 films. The vote axis uses a logarithmic scale.'));
-  return figure;
-}
-function benchmarks(film) {
-  const section = node('section', undefined, 'benchmarks');
-  section.append(node('h3', 'Where this film stands'), node('p', 'Share of collection films at or below this value, including ties.'));
-  for (const [key, label] of Object.entries(metricLabels)) {
-    const percent = films.filter(f => f[key] <= film[key]).length * 100 / films.length;
-    const line = node('div');
-    const meter = node('meter');
-    meter.max = 100;
-    meter.value = percent;
-    meter.setAttribute('aria-label', label);
-    line.append(node('span', label), meter, node('b', percent.toFixed(1) + '%'));
-    section.append(line);
-  }
-  return section;
-}
 function filmography(ids) {
-  const section = node('section');
+  const section = node('section', undefined, 'credits-box');
   const picker = node('select');
   picker.id = 'film-sort';
-  const label = node('label', 'Compare films by');
+  const label = node('label', 'Sort filmography by');
   label.htmlFor = picker.id;
   for (const [key, title] of Object.entries(metricLabels)) {
     const option = node('option', title);
@@ -125,40 +89,220 @@ function filmography(ids) {
   draw();
   return section;
 }
-function detail(focus = false) {
-  const target = byId('details');
-  target.replaceChildren();
-  const params = new URLSearchParams(location.search);
-  const id = params.get('film');
-  const role = params.has('director') ? 'Directors' : 'Actors';
-  const name = params.get(role === 'Directors' ? 'director' : 'actor');
-  const box = node('article', undefined, 'panel');
-  if (id !== null && /^\d+$/.test(id) && films[Number(id)]) {
-    const f = films[Number(id)];
-    box.append(node('p', 'MOVIE · ' + (f.year ?? 'Year unavailable'), 'kicker'), node('h2', f.title),
-      metrics([[f.rating.toFixed(1), 'IMDb rating / 10'], [format(f.votes), 'Votes'], [f.runtime + ' min', 'Runtime']]),
-      node('p', f.alias && f.alias !== f.title ? f.alias + ' · ' + f.overview : f.overview), node('p', f.genres.join(' · ')),
-      node('p', 'Production countries · ' + (f.countries.join(', ') || 'Unmatched in the country source')),
-      node('p', 'Collection rank · #' + rank.get(Number(id))), benchmarks(f), votePlot([Number(id)]),
-      row(f.director, 'Director profile', () => select({group: 'Directors', name: f.director})),
-      node('p', 'Metascore · ' + (f.meta === null ? 'Unavailable' : f.meta + ' / 100')), node('h3', 'Listed cast'));
-    for (const name of f.cast) box.append(row(name, 'Actor statistics', () => select({group:'Actors', name})));
-  } else if (roles[role].has(name)) {
-    const ids = roles[role].get(name);
-    const total = key => ids.reduce((sum, i) => sum + films[i][key], 0);
-    const inTop = cutoff => ids.filter(i => rank.get(i) <= cutoff).length;
-    box.append(node('p', role === 'Actors' ? 'ACTOR' : 'DIRECTOR', 'kicker'), node('h2', name),
-      metrics([[ids.length, 'Listed films'], [(total('rating') / ids.length).toFixed(2), 'Mean film rating / 10'], [format(total('votes')), 'Votes across films']]),
-      metrics([[inTop(10), 'Films in the top 10'], [inTop(20), 'Films in the top 20'], [Math.round(total('runtime') / ids.length) + ' min', 'Mean runtime']]),
-      node('p', 'Collection ranks use IMDb rating, then vote count. The top 20 includes the top 10.' +
-        (role === 'Actors' ? ' Actor counts use the four cast credits per film.' : '')),
-      votePlot(ids), filmography(ids));
-  } else return;
-  target.append(box);
-  if (focus) target.focus();
+const titles = {rating: 'IMDb rating', votes: 'Audience votes', runtime: 'Runtime'};
+function display(value, key) {
+  return key === 'rating' ? value.toFixed(2) : key === 'votes' ? Math.round(value).toLocaleString('en-US') : format(value) + ' min';
 }
+function quantile(values, p) {
+  const sorted = [...values].sort((a,b) => a-b);
+  const at = (sorted.length-1)*p;
+  return sorted[Math.floor(at)] + (sorted[Math.ceil(at)] - sorted[Math.floor(at)])*(at%1);
+}
+function card(title, subtitle) {
+  const el = node('section', undefined, 'card');
+  el.append(node('h3', title));
+  if (subtitle) el.append(node('p', subtitle));
+  return el;
+}
+function chart(src, alt) {
+  const img = node('img',undefined,'plot');
+  img.src=src;
+  img.alt=alt;
+  return img;
+}
+function bar(label, value, fraction) {
+  const el = node('div',undefined,'comparison');
+  const track = node('div',undefined,'track');
+  const fill = node('i');
+  fill.style.width = Math.min(100,Math.max(0,fraction*100))+'%';
+  track.append(fill);
+  el.append(node('span',label),node('b',value),track);
+  return el;
+}
+function link(label, key, value) {
+  const el=node('a',label);
+  el.href='?'+new URLSearchParams({[key]:value});
+  return el;
+}
+function profileHeader(type,title,description,stats) {
+  const header=node('div',undefined,'profile-hero');
+  header.append(node('div',type,'eyebrow'),node('h2',title,'profile-title'),node('p',description),metrics(stats));
+  return header;
+}
+function comparisonPanel(id) {
+  const f=films[id];
+  const panel=card('How does this film compare?','Switch the reference group to compare the same film against different peers.');
+  const picker=node('select'); picker.id='peer-group';
+  const choices=[['all','Whole collection'],['g:'+f.genres[0],f.genres[0]+' as first genre']];
+  if (f.year) choices.push(['d:'+Math.floor(f.year/10)*10,'Released in the '+Math.floor(f.year/10)*10+'s']);
+  for(const [value,name] of choices){ const option=node('option',name); option.value=value; picker.append(option); }
+  const label=node('label','Reference group','control');label.htmlFor=picker.id;label.append(picker);
+  const view=node('div');
+  function draw() {
+    const key=picker.value;
+    const peers=films.filter(p=>key==='all' || (key.startsWith('g:') ? p.genres[0]===f.genres[0] : p.year && Math.floor(p.year/10)===Math.floor(f.year/10)));
+    const plot=node('div',undefined,'peer-distribution');
+    plot.append(chart(analysis.cohorts[key],'Rating, runtime, and vote distributions for the selected reference group.'));
+    const scales=[['rating',7.5,9.5],['runtime',0,340],['votes',4.3,6.5]];
+    scales.forEach(([metric,min,max],i)=>{
+      const value=metric==='votes' ? Math.log10(f[metric]) : f[metric];
+      const mark=node('i');mark.style.left=(6+90*(value-min)/(max-min))+'%';
+      mark.style.top=(3+i*33.83)+'%';mark.title=titles[metric]+' · '+display(f[metric],metric);plot.append(mark);
+    });
+    view.replaceChildren(plot,node('small',peers.length+' films in this group, including this film. White lines mark the selected film.'));
+    for (const key of Object.keys(titles)) {
+      const values=peers.map(p=>p[key]);
+      const pct=values.filter(v=>v<=f[key]).length/values.length;
+      view.append(bar(titles[key]+' · group median '+display(quantile(values,.5),key),(100*pct).toFixed(1)+'%',pct));
+    }
+    view.append(node('small','Percentages show the share of peers at or below this film’s value. Ties are included.'));
+  }
+  picker.onchange=draw;panel.append(label,view);draw();
+  return panel;
+}
+function doubleFeature(id) {
+  const film=films[id];
+  const el=card('Double feature','Choose another film to compare. The initial match shares genre labels and has a similar runtime.');
+  const others=order.filter(i=>i!==id);
+  const shared=i=>films[i].genres.filter(g=>film.genres.includes(g)).length;
+  const initial=[...others].sort((a,b)=>shared(b)-shared(a) ||
+    Math.abs(films[a].runtime-film.runtime)-Math.abs(films[b].runtime-film.runtime) || rank.get(a)-rank.get(b))[0];
+  const label=node('label','Compare with','control');
+  const pick=node('select');
+  pick.id='compare-film';label.htmlFor=pick.id;
+  for(const i of others.sort((a,b)=>(films[a].alias || films[a].title).localeCompare(films[b].alias || films[b].title))){
+    const f=films[i]; const option=node('option',(f.alias || f.title)+' · '+(f.year || 'year unavailable'));
+    option.value=i;pick.append(option);
+  }
+  pick.value=initial;label.append(pick);
+  const view=node('div');
+  function draw(){
+    const other=films[Number(pick.value)];
+    const legend=node('div',undefined,'duo-legend');
+    legend.append(node('span',film.alias || film.title),node('span',other.alias || other.title));
+    view.replaceChildren(legend);
+    for (const [key,title] of Object.entries(titles)){
+      const graph=node('div',undefined,'duo-row');
+      graph.append(node('b',title));
+      const max=key==='rating'?10:Math.max(film[key],other[key]);
+      for(const f of [film,other]){
+        const row=node('div');
+        const track=node('i');
+        const fill=node('i');fill.style.width=100*f[key]/max+'%';track.append(fill);
+        row.append(track,node('span',display(f[key],key)));graph.append(row);
+      }
+      view.append(graph);
+    }
+    view.append(node('small','Rating bars use a 10-point scale. Runtime and vote bars share a scale within each pair.'));
+  }
+  pick.onchange=draw;el.append(label,view);draw();
+  return el;
+}
+
+function filmDashboard(id) {
+  const f=films[id];
+  const title=f.alias || f.title;
+  const wrap=node('div');
+  const meta=[f.year || 'Year unavailable',f.genres.join(' / '),f.countries.join(', ')].filter(Boolean).join(' · ');
+  wrap.append(profileHeader('Movie · '+meta,title,f.overview,[
+    ['#'+rank.get(id),'Collection rank'],[f.rating.toFixed(1),'IMDb rating / 10'],[format(f.votes),'Votes'],[f.runtime+' min','Runtime']
+  ]));
+  const grid=node('div',undefined,'grid profile-grid');
+  const right=node('div',undefined,'card-stack');
+  const scores=card('Audience and critic scores','Both scores are shown on a 100-point scale.');
+  scores.append(bar('IMDb audience',Math.round(f.rating*10)+'/100',f.rating/10));
+  if(f.meta!==null){
+    scores.append(bar('Metascore',f.meta+'/100',f.meta/100));
+    const gap=Math.round(f.rating*10)-f.meta;
+    scores.append(node('p',gap===0?'The two scores are equal.':(gap>0?'Audience score':'Critic score')+' is '+Math.abs(gap)+' points higher.'));
+  } else scores.append(node('p','The CSV has no Metascore for this film.'));
+  const credits=card('People behind the film');
+  credits.append(node('p','Director'),link(f.director,'director',f.director),node('p','Listed cast'));
+  const cast=node('div',undefined,'link-list');
+  for(const name of f.cast) cast.append(link(name,'actor',name));
+  credits.append(cast);
+  if(title!==f.title) credits.append(node('small','CSV title · '+f.title));
+  right.append(scores,credits);
+  grid.append(comparisonPanel(id),right);
+  wrap.append(grid,doubleFeature(id));
+  return wrap;
+}
+function frequencies(values) {
+  const counts = new Map();
+  for(const value of values) counts.set(value,(counts.get(value)||0)+1);
+  return [...counts.entries()].sort((a,b)=>b[1]-a[1] || a[0].localeCompare(b[0]));
+}
+function personDashboard(role,name) {
+  const ids=roles[role].get(name);
+  const movies=ids.map(i=>films[i]);
+  const votes=movies.reduce((s,f)=>s+f.votes,0);
+  const scores=movies.map(f=>f.rating);
+  const avg=scores.reduce((a,b)=>a+b,0)/ids.length;
+  const weighted=movies.reduce((s,f)=>s+f.votes*f.rating,0)/votes;
+  const best=ids.reduce((a,b)=>rank.get(a)<rank.get(b)?a:b);
+  const wrap=node('div');
+  const years=movies.map(f=>f.year).filter(Boolean);
+  const time=years.length ? (Math.min(...years)===Math.max(...years)?Math.min(...years):Math.min(...years)+'–'+Math.max(...years)) : 'Year unavailable';
+  wrap.append(profileHeader((role==='Actors'?'Actor':'Director')+' · '+time,name,
+    'Highest-ranked credit: '+(films[best].alias||films[best].title)+' (#'+rank.get(best)+' in the collection).',
+    [[ids.length,'Listed films'],[avg.toFixed(2),'Mean IMDb rating'],[format(votes),'Votes across films'],[display(quantile(movies.map(f=>f.runtime),.5),'runtime'),'Median runtime']]));
+  const grid=node('div',undefined,'grid profile-grid');
+  const career=card('Career in the collection');
+  if(ids.length>1){
+    career.append(chart(analysis.careers[ids.join(',')],'Selected film ratings by release year. Larger dots indicate more votes.'),
+      node('small','Each dot is a dated film. Larger dots have more votes. The dashed line marks the collection median rating.'));
+    if(years.length<ids.length)career.append(node('small',(ids.length-years.length)+' credit lacks a usable release year.'));
+  } else {
+    career.append(node('p','One listed credit. Compare its rating, runtime and votes with its peers.'),link(films[best].title,'film',best));
+  }
+  const genres=card('Genre signature','Share of listed films carrying each genre.');
+  for (const [g,c] of frequencies(movies.flatMap(f=>f.genres)).slice(0,5)) genres.append(bar(g,c+' / '+ids.length,c/ids.length));
+  grid.append(career,genres);
+  const spread=card('Performance profile');
+  spread.append(bar('Equal-weight mean',avg.toFixed(2)+'/10',avg/10),bar('Vote-weighted mean',weighted.toFixed(2)+'/10',weighted/10),
+    node('p','Middle 50% of ratings: '+quantile(scores,.25).toFixed(2)+'–'+quantile(scores,.75).toFixed(2)+'. The weighted mean gives more influence to films with more votes.'));
+  const ranks=card('Top-list presence','The top 20 includes the top 10. Films are ranked by rating, then by votes.');
+  for(const cutoff of [10,20,100]){
+    const count=ids.filter(i=>rank.get(i)<=cutoff).length;
+    ranks.append(bar('Top '+cutoff,count+' of '+ids.length+' credits',count/ids.length));
+  }
+  grid.append(spread,ranks);
+  wrap.append(grid);
+  const collab=card(role==='Actors'?'Directors on these credits':'Frequent cast credits');
+  const collaborators=role==='Actors' ? movies.map(f=>f.director) : movies.flatMap(f=>[...new Set(f.cast)].filter(n=>n!==name));
+  const links=node('div',undefined,'link-list');
+  for(const [person,count] of frequencies(collaborators).slice(0,5))links.append(link(person+' · '+count,role==='Actors'?'director':'actor',person));
+  collab.append(links);
+  if (ids.length===1) wrap.append(comparisonPanel(ids[0]));
+  wrap.append(collab,filmography(ids),node('small','Statistics cover this collection. Actor profiles use the four cast names listed per film.'));
+  return wrap;
+}
+function detail(focus=false) {
+  const target=byId('details');
+  target.replaceChildren();
+  const p=new URLSearchParams(location.search);
+  const id=p.get('film');
+  if(id!==null && /^\d+$/.test(id) && films[Number(id)])target.append(filmDashboard(Number(id)));
+  else {
+    const role=p.has('director')?'Directors':'Actors';
+    const name=p.get(role==='Directors'?'director':'actor');
+    if(roles[role].has(name))target.append(personDashboard(role,name));
+    else if(id!==null || name!==null)target.append(node('p','Profile unavailable. Search above to find a film or person.'));
+  }
+  if(focus && target.childElementCount)target.focus();
+}
+
 function render() {
   const query = normalize(byId('query').value);
+  const chosen = byId('details').childElementCount > 0;
+  const browsing = !chosen && (query || group !== 'All');
+  byId('discover').hidden = Boolean(chosen || browsing);
+  if (!browsing) {
+    byId('status').textContent = '';
+    byId('results').replaceChildren();
+    byId('more').hidden = true;
+    return;
+  }
   const matches = entries.filter(e => (group === 'All' || e.group === group) && (normalize(e.name).includes(query) || (e.group === 'Movies' && normalize(films[e.id].alias).includes(query))));
   if (query) matches.sort((a,b) => Number(normalize(b.name) === query) - Number(normalize(a.name) === query) ||
     Number(normalize(b.name).startsWith(query)) - Number(normalize(a.name).startsWith(query)) || a.name.localeCompare(b.name));
@@ -169,7 +313,7 @@ function render() {
 }
 function resetResults() {
   limit = 12;
-  if (location.search) history.replaceState(null, '', location.pathname);
+  if (location.search) history.pushState(null, '', location.pathname);
   detail();
   render();
 }
@@ -180,6 +324,6 @@ for (const button of document.querySelectorAll('.filters button')) button.onclic
   resetResults();
 };
 byId('more').onclick = () => { limit += 24; render(); };
-window.addEventListener('popstate', () => detail());
-render();
+window.addEventListener('popstate', () => { detail(); render(); });
 detail();
+render();
